@@ -135,7 +135,7 @@ fn encode_header(object_number: usize) -> Vec<u8> {
     assert_ne!(object_number, 0); // guarantee self.number_of_objects!=0
     assert!(object_number <= u32::MAX as usize);
     //TODO: GitError:numbers of objects should < 4G ,
-    result.append((object_number as u32).to_be_bytes().to_vec().as_mut()); // to 4 bytes (network byte order aka. big-endian)
+    result.extend_from_slice(&(object_number as u32).to_be_bytes()); // to 4 bytes (network byte order aka. big-endian)
     result
 }
 
@@ -348,8 +348,8 @@ impl PackEncoder {
         enable_zstdelta: bool,
     ) -> Result<(), GitError> {
         let head = encode_header(self.object_number);
-        self.send_data(head.clone()).await;
         self.inner_hash.update(&head);
+        self.send_data(head).await;
 
         // ensure only one decode can only invoke once
         if self.start_encoding {
@@ -482,7 +482,7 @@ impl PackEncoder {
     ) -> Result<Vec<(Vec<u8>, IndexEntry)>, GitError> {
         let mut current_offset = 0usize;
         let mut window: VecDeque<(Entry, usize)> = VecDeque::with_capacity(window_size);
-        let mut res: Vec<(Vec<u8>, IndexEntry)> = Vec::new();
+        let mut res: Vec<(Vec<u8>, IndexEntry)> = Vec::with_capacity(bucket.len());
         //let mut idx_entries: Vec<IndexEntry> = Vec::new();
 
         for entry in bucket.iter_mut() {
@@ -602,8 +602,8 @@ impl PackEncoder {
         }
 
         let head = encode_header(self.object_number);
-        self.send_data(head.clone()).await;
         self.inner_hash.update(&head);
+        self.send_data(head).await;
 
         // ensure only one decode can only invoke once
         if self.start_encoding {
@@ -1635,5 +1635,19 @@ mod tests {
         let duration = start.elapsed();
         tracing::info!("test executed in: {:.2?}", duration);
         tracing::info!("original total size: {}", total_original_size);
+    }
+
+    #[test]
+    fn test_encode_header_no_allocation_panic() {
+        let data = encode_header(1);
+        assert_eq!(data.len(), 12);
+        assert_eq!(&data[..4], b"PACK");
+    }
+
+    #[test]
+    fn test_encode_offset_returns_valid_bytes() {
+        for value in [1usize, 127, 128, 16_384, usize::MAX] {
+            assert!(!encode_offset(value).is_empty());
+        }
     }
 }
